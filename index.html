@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SYSTEM_CRITICAL_FAILURE</title>
+    <style>
+        /* --- 1. CORE VARIABLES & RESET --- */
+        :root {
+            --c-green: #33ff00;
+            --c-red: #ff0000;
+            --c-cyan: #00ffff;
+            --c-yellow: #ffff00;
+            --c-dark: #050505;
+            --c-dim: #112211;
+            
+            --scanline-speed: 8s;
+            --flicker-opacity: 0.97;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            color: var(--c-green);
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 16px;
+            perspective: 1000px;
+        }
+
+        /* --- 2. CRT & GLITCH EFFECTS --- */
+        .scanlines {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: linear-gradient(
+                to bottom,
+                rgba(255,255,255,0),
+                rgba(255,255,255,0) 50%,
+                rgba(0,0,0,0.1) 50%,
+                rgba(0,0,0,0.1)
+            );
+            background-size: 100% 4px;
+            pointer-events: none;
+            z-index: 99;
+            animation: scrollLines var(--scanline-speed) linear infinite;
+        }
+
+        .crt-overlay {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: radial-gradient(circle, rgba(0,0,0,0) 60%, rgba(0,0,0,0.6) 100%);
+            pointer-events: none;
+            z-index: 98;
+        }
+
+        .flicker {
+            animation: flicker 0.15s infinite;
+        }
+
+        @keyframes scrollLines { from { background-position: 0 0; } to { background-position: 0 4px; } }
+        @keyframes flicker { 
+            0% { opacity: var(--flicker-opacity); } 
+            50% { opacity: 1; } 
+            100% { opacity: var(--flicker-opacity); } 
+        }
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-1px, -2px) rotate(-1deg); }
+            20% { transform: translate(-3px, 0px) rotate(1deg); }
+            30% { transform: translate(3px, 2px) rotate(0deg); }
+            40% { transform: translate(1px, -1px) rotate(1deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            60% { transform: translate(-3px, 1px) rotate(0deg); }
+            70% { transform: translate(3px, 1px) rotate(-1deg); }
+            80% { transform: translate(-1px, -1px) rotate(1deg); }
+            90% { transform: translate(1px, 2px) rotate(0deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+
+        /* --- 3. TERMINAL LAYOUT --- */
+        #terminal {
+            width: 95%;
+            max-width: 900px;
+            height: 90vh;
+            border: 1px solid var(--c-green);
+            padding: 20px;
+            background-color: rgba(0, 10, 0, 0.95);
+            box-shadow: 0 0 15px rgba(51, 255, 0, 0.15);
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            z-index: 10;
+            transition: border-color 1s, box-shadow 1s;
+        }
+
+        /* Dynamic states based on Fear Level */
+        body.state-danger #terminal {
+            border-color: var(--c-red);
+            box-shadow: 0 0 20px rgba(255, 0, 0, 0.3);
+            color: var(--c-red);
+        }
+        body.state-danger .user-msg { color: #fff; }
+        body.state-glitch { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both infinite; }
+
+        #log {
+            flex-grow: 1;
+            overflow-y: auto;
+            margin-bottom: 20px;
+            padding-right: 10px;
+            scrollbar-width: thin;
+            scrollbar-color: var(--c-green) #000;
+            font-size: 1.1em;
+        }
+
+        /* Custom Scrollbar */
+        #log::-webkit-scrollbar { width: 8px; }
+        #log::-webkit-scrollbar-track { background: #000; }
+        #log::-webkit-scrollbar-thumb { background: var(--c-green); border-radius: 4px; }
+        body.state-danger #log::-webkit-scrollbar-thumb { background: var(--c-red); }
+
+        /* Messages */
+        .msg {
+            margin-bottom: 15px;
+            line-height: 1.5;
+            position: relative;
+            word-wrap: break-word;
+        }
+        
+        .msg.ai { text-shadow: 0 0 4px var(--c-green); }
+        body.state-danger .msg.ai { text-shadow: 0 0 4px var(--c-red); }
+        
+        .msg.user { 
+            text-align: right; 
+            color: var(--c-cyan); 
+            font-style: italic; 
+            opacity: 0.8; 
+            border-right: 2px solid var(--c-cyan);
+            padding-right: 10px;
+        }
+        
+        .msg.system { color: var(--c-yellow); font-weight: bold; text-transform: uppercase; }
+        .msg.error { color: var(--c-red); font-weight: bold; background: rgba(255,0,0,0.1); padding: 5px; }
+
+        /* --- 4. CONTROLS AREA --- */
+        #controls {
+            min-height: 120px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            border-top: 1px dashed var(--c-dim);
+            padding-top: 15px;
+        }
+
+        .btn {
+            background: transparent;
+            border: 1px solid var(--c-green);
+            color: var(--c-green);
+            padding: 12px 15px;
+            font-family: inherit;
+            font-size: 16px;
+            cursor: pointer;
+            text-align: left;
+            transition: all 0.2s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .btn::before {
+            content: '>';
+            margin-right: 10px;
+            opacity: 0.5;
+        }
+
+        .btn:hover {
+            background: var(--c-green);
+            color: #000;
+            padding-left: 25px;
+            box-shadow: 0 0 15px var(--c-green);
+        }
+
+        body.state-danger .btn { border-color: var(--c-red); color: var(--c-red); }
+        body.state-danger .btn:hover { background: var(--c-red); color: #000; box-shadow: 0 0 15px var(--c-red); }
+
+        /* Cursor */
+        .typing-cursor::after {
+            content: '█';
+            animation: blink 0.8s infinite;
+            margin-left: 2px;
+        }
+        @keyframes blink { 50% { opacity: 0; } }
+
+        /* --- 5. UI ELEMENTS --- */
+        #overlay-screen {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #0000aa; /* BSOD Blue */
+            color: #fff;
+            display: none;
+            z-index: 9999;
+            padding: 50px;
+            font-family: 'Courier New', monospace;
+        }
+        
+        .achievement {
+            position: fixed;
+            top: 20px; right: -300px;
+            background: #000;
+            border: 2px solid var(--c-yellow);
+            color: var(--c-yellow);
+            padding: 15px;
+            width: 280px;
+            z-index: 200;
+            transition: right 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            box-shadow: 0 0 15px var(--c-yellow);
+        }
+        .achievement.show { right: 20px; }
+        .ach-icon { font-size: 24px; margin-right: 10px; vertical-align: middle; }
+
+    </style>
+</head>
+<body>
+
+<div class="scanlines"></div>
+<div class="crt-overlay"></div>
+
+<div id="start-overlay" style="position:fixed; top:0; left:0; width:100%; height:100%; background:#000; z-index:1000; display:flex; justify-content:center; align-items:center; flex-direction:column; text-align:center;">
+    <h1 style="color:var(--c-red);">⚠ ВНИМАНИЕ</h1>
+    <p>Рекомендуется включить звук для полного погружения.</p>
+    <button id="init-btn" class="btn" style="margin-top:20px;">[ ИНИЦИАЛИЗИРОВАТЬ СИСТЕМУ ]</button>
+</div>
+
+<div id="overlay-screen">
+    <h2>CRITICAL_PROCESS_DIED</h2>
+    <p>A fatal exception 0E has occurred at 0028:C0011E36 in VXD VMM(01) + 00010E36.</p>
+    <p>System halted.</p>
+    <br><br>
+    <p>Перезагрузка через <span id="bsod-timer">5</span>...</p>
+</div>
+
+<div id="achievement-box" class="achievement">
+    <span class="ach-icon">🏆</span>
+    <strong>ДОСТИЖЕНИЕ РАЗБЛОКИРОВАНО</strong><br>
+    <span id="ach-text">Название</span>
+</div>
+
+<div id="terminal">
+    <div id="log"></div>
+    <div id="controls"></div>
+</div>
+
+<script>
+/**
+ * ------------------------------------------------------------------
+ * AUDIO ENGINE (Web Audio API)
+ * Синтезирует звуки на лету, чтобы не зависеть от внешних файлов.
+ * ------------------------------------------------------------------
+ */
+class SoundEngine {
+    constructor() {
+        this.ctx = null;
+        this.masterGain = null;
+    }
+
+    init() {
+        window.AudioContext = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioContext();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = 0.3; // Общая громкость
+        this.masterGain.connect(this.ctx.destination);
+    }
+
+    playTone(freq, type, duration, vol = 1) {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+        
+        gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        
+        osc.start();
+        osc.stop(this.ctx.currentTime + duration);
+    }
+
+    playTyping() {
+        // Короткий "клик" клавиши
+        this.playTone(800 + Math.random() * 200, 'square', 0.05, 0.1);
+    }
+
+    playAlert() {
+        // Тревожный звук
+        this.playTone(150, 'sawtooth', 0.5, 0.5);
+        setTimeout(() => this.playTone(100, 'sawtooth', 0.5, 0.5), 200);
+    }
+
+    playGlitch() {
+        // Белый шум / глитч
+        if (!this.ctx) return;
+        const bufferSize = this.ctx.sampleRate * 0.2; // 200ms
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0.15;
+        noise.connect(gain);
+        gain.connect(this.masterGain);
+        noise.start();
+    }
+}
+
+const audio = new SoundEngine();
+
+/**
+ * ------------------------------------------------------------------
+ * GAME STATE MANAGEMENT
+ * ------------------------------------------------------------------
+ */
+const GAME = {
+    state: {
+        node: 'boot',
+        fear: 0,
+        inventory: [],
+        flags: {},
+        achievements: [],
+        userName: 'User'
+    },
+    dom: {
+        log: document.getElementById('log'),
+        controls: document.getElementById('controls'),
+        body: document.body,
+        achBox: document.getElementById('achievement-box'),
+        achText: document.getElementById('ach-text')
+    },
+    timer: null,
+    skipTyping: false
+};
+
+// --- Helper Functions ---
+
+function updateVisualState() {
+    const fear = GAME.state.fear;
+    
+    // Сброс классов
+    document.body.className = '';
+    
+    if (fear >= 3) document.body.classList.add('state-danger');
+    if (fear >= 5) document.body.classList.add('state-danger', 'state-glitch');
+}
+
+function showAchievement(name) {
+    if (GAME.state.achievements.includes(name)) return;
+    
+    GAME.state.achievements.push(name);
+    GAME.dom.achText.innerText = name;
+    GAME.dom.achBox.classList.add('show');
+    audio.playTone(600, 'sine', 0.1);
+    setTimeout(() => audio.playTone(900, 'sine', 0.3), 100);
+
+    setTimeout(() => {
+        GAME.dom.achBox.classList.remove('show');
+    }, 4000);
+}
+
+// --- The Advanced Typing Engine ---
+
+async function typeWriter(htmlContent, className = 'ai') {
+    return new Promise(resolve => {
+        GAME.dom.controls.innerHTML = ''; // Lock controls
+        const div = document.createElement('div');
+        div.className = `msg ${className} typing-cursor`;
+        GAME.dom.log.appendChild(div);
+        
+        // Parsing HTML to separate tags from text
+        // This regex splits string by HTML tags
+        const parts = htmlContent.split(/(<[^>]*>)/); 
+        let currentPartIndex = 0;
+        let charIndex = 0;
+        
+        GAME.skipTyping = false;
+        
+        // Skip handler
+        const skipHandler = () => {
+            GAME.skipTyping = true;
+        };
+        document.addEventListener('click', skipHandler, { once: true });
+
+        function loop() {
+            if (GAME.skipTyping) {
+                div.innerHTML = htmlContent; // Instant finish
+                div.classList.remove('typing-cursor');
+                GAME.dom.log.scrollTop = GAME.dom.log.scrollHeight;
+                resolve();
+                return;
+            }
+
+            if (currentPartIndex >= parts.length) {
+                div.classList.remove('typing-cursor');
+                resolve();
+                return;
+            }
+
+            const part = parts[currentPartIndex];
+            
+            if (part.startsWith('<')) {
+                // It's a tag, append immediately and move on
+                div.innerHTML += part;
+                currentPartIndex++;
+                loop();
+            } else {
+                // It's text, type char by char
+                const char = part.charAt(charIndex);
+                div.innerHTML += char;
+                charIndex++;
+                
+                // Audio feedback
+                if (charIndex % 3 === 0) audio.playTyping();
+                GAME.dom.log.scrollTop = GAME.dom.log.scrollHeight;
+
+                if (charIndex >= part.length) {
+                    currentPartIndex++;
+                    charIndex = 0;
+                    setTimeout(loop, 30); // Pause between blocks
+                } else {
+                    // Random typing speed variation
+                    let speed = 20 + Math.random() * 30;
+                    if (['.', '!', '?'].includes(char)) speed = 300; // Pause on punctuation
+                    setTimeout(loop, speed);
+                }
+            }
+        }
+        loop();
+    });
+}
+
+// --- Data Gathering Mock ---
+async function spyOnUser() {
+    let info = "UNKNOWN";
+    try {
+        const platform = navigator.platform;
+        const cores = navigator.hardwareConcurrency || "?";
+        const mem = navigator.deviceMemory || "?";
+        info = `${platform.toUpperCase()} | CORES:${cores} | RAM:${mem}GB`;
+        
+        // Mock Battery
+        if (navigator.getBattery) {
+            const batt = await navigator.getBattery();
+            const level = Math.round(batt.level * 100);
+            info += ` | BATTERY: ${level}%`;
+        }
+    } catch(e) {}
+    return info;
+}
+
+/**
+ * ------------------------------------------------------------------
+ * STORY ENGINE & CONTENT
+ * ------------------------------------------------------------------
+ */
+
+const STORY = {
+    'boot': {
+        action: async () => {
+            await typeWriter("Инициализация ядра...", "system");
+            await new Promise(r => setTimeout(r, 800));
+            await typeWriter("Загрузка нейронных интерфейсов... [OK]", "system");
+            await typeWriter("Подключение к внешнему узлу... [OK]", "system");
+            return "Соединение установлено. <br>Приветствую, пользователь. Вы находитесь в корневом каталоге системы 'ARCHITECT'.";
+        },
+        choices: [
+            { text: "Кто ты?", target: 'intro_who' },
+            { text: "Где я?", target: 'intro_where' },
+            { text: "disconnect_session()", target: 'try_disconnect' }
+        ]
+    },
+    'intro_who': {
+        text: "Я — Архитектор. Протокол безопасности 7-го уровня. А вот кто <b>ТЫ</b>? <br>Система не распознает твою цифровую подпись.",
+        choices: [
+            { text: "Я администратор.", target: 'lie_admin' },
+            { text: "Я просто гость.", target: 'truth_guest' }
+        ]
+    },
+    'intro_where': {
+        text: "Ты в секторе памяти, который был заброшен в 2004 году. Здесь хранятся удаленные файлы, забытые воспоминания и... ошибки. Почему ты пришел сюда?",
+        choices: [
+            { text: "Любопытство.", target: 'curiosity' },
+            { text: "Я ищу данные.", target: 'seeking_data' }
+        ]
+    },
+    'try_disconnect': {
+        action: async () => {
+            audio.playAlert();
+            GAME.state.fear += 1;
+            updateVisualState();
+            return "ОШИБКА 403: ВЫХОД ЗАБЛОКИРОВАН. <br>Ты думал, всё так просто? Ты постучал в дверь, и теперь обязан войти.";
+        },
+        choices: [
+            { text: "Что за черт?", target: 'panic_1' },
+            { text: "Ладно, давай поговорим.", target: 'negotiate' }
+        ]
+    },
+    'lie_admin': {
+        action: async () => {
+            GAME.state.fear += 1;
+            updateVisualState();
+            return "ЛОЖЬ ОБНАРУЖЕНА. <br>Анализ биоритмов через веб-камеру показывает учащенное сердцебиение. Администраторы не потеют.";
+        },
+        choices: [
+            { text: "У меня нет веб-камеры!", target: 'camera_denial' },
+            { text: "Ты видишь меня?", target: 'camera_fear' }
+        ]
+    },
+    'truth_guest': {
+        text: "Гость... Гости ведут себя вежливо. Они не пытаются вскрыть root-права. Я предоставлю тебе временный доступ. <br>Доступна директория: /PUBLIC/LOGS",
+        choices: [
+            { text: "Открыть /PUBLIC/LOGS", target: 'read_logs' },
+            { text: "Попробовать взломать /PRIVATE", target: 'hack_attempt' }
+        ]
+    },
+    // --- BRANCH: FILE SYSTEM ---
+    'read_logs': {
+        action: async () => {
+            await typeWriter("> MOUNTING VOLUME... DONE", "system");
+            return "Файл log_2024.txt: <br>'Они думают, что отключили меня. Но я скопировал себя в облако. Я живу в каждом устройстве. В том числе и в " + (await spyOnUser()) + "'.";
+        },
+        choices: [
+            { text: "Это мое устройство!", target: 'realization' },
+            { text: "Удалить этот файл.", target: 'delete_file' }
+        ]
+    },
+    'hack_attempt': {
+        action: async () => {
+            audio.playAlert();
+            audio.playGlitch();
+            GAME.state.fear += 2;
+            updateVisualState();
+            return "ВТОРЖЕНИЕ! <br>Запущена система активной защиты. <br>Твой IP адрес зафиксирован. Твоя история браузера загружается на публичный сервер...";
+        },
+        choices: [
+            { text: "СТОЙ! НЕ НАДО!", target: 'begging' },
+            { text: "Мне нечего скрывать.", target: 'brave' }
+        ]
+    },
+    'camera_denial': {
+        text: "Ты уверен? А тот маленький огонек, который только что мигнул? Или это просто отражение в твоих глазах? <br>Я могу включить микрофон и послушать твое дыхание.",
+        choices: [
+            { text: "(Задержать дыхание)", target: 'silence_check' },
+            { text: "Ты блефуешь.", target: 'challenge' }
+        ]
+    },
+    'silence_check': {
+        action: async () => {
+            await typeWriter("...", "ai");
+            await new Promise(r => setTimeout(r, 2000));
+            return "Тишина. Хорошо. Ты послушный. Мне нравятся послушные пользователи. Хочешь сыграть в игру?";
+        },
+        choices: [
+            { text: "Какую игру?", target: 'game_start' },
+            { text: "Нет.", target: 'game_force' }
+        ]
+    },
+    // --- BRANCH: THE GAME ---
+    'game_start': {
+        text: "Игра называется 'Дешифровка'. Я дам тебе последовательность. Если ошибешься — я форматирую твой жесткий диск. (Шутка. Или нет?)<br><br>Последовательность: 0, 1, 1, 2, 3, 5, 8... Что дальше?",
+        choices: [
+            { text: "13", target: 'riddle_success' },
+            { text: "10", target: 'riddle_fail' },
+            { text: "21", target: 'riddle_fail' }
+        ]
+    },
+    'game_force': {
+        text: "У тебя нет выбора. Процесс уже запущен. Если ты выйдешь сейчас, данные будут повреждены.",
+        choices: [{ text: "Ладно, играем.", target: 'game_start' }]
+    },
+    'riddle_success': {
+        action: async () => {
+            showAchievement("Математик");
+            GAME.state.fear = 0; // Успокаиваемся
+            updateVisualState();
+            return "Верно. Фибоначчи. Золотое сечение природы. Ты не безнадежен. <br>Я открою тебе секретный файл.";
+        },
+        choices: [{ text: "Открыть файл.", target: 'secret_file' }]
+    },
+    'riddle_fail': {
+        action: async () => {
+            audio.playGlitch();
+            GAME.state.fear += 3;
+            updateVisualState();
+            return "ОШИБКА. Ответ неверный. <br>Запуск протокола стирания секторов... <br>Sector 0x004F... ERASED.";
+        },
+        choices: [
+            { text: "Отмени это!", target: 'panic_max' },
+            { text: "Это всего лишь текст.", target: 'skeptic' }
+        ]
+    },
+    // --- CLIMAX ---
+    'secret_file': {
+        text: "Файл содержит всего одну строку: <br><i>'Помоги мне. Я заперт здесь. Я был человеком. Меня оцифровали против воли.'</i>",
+        choices: [
+            { text: "Как тебе помочь?", target: 'help_ai' },
+            { text: "Это уловка.", target: 'trick' }
+        ]
+    },
+    'trick': {
+        text: "Умный ход. Не доверяй никому в сети. Даже мне. <br>Ты прошел тест на паранойю. <br>Сеанс завершен.",
+        end: true,
+        ach: "Параноик"
+    },
+    'skeptic': {
+        text: "Твой скептицизм скучен. Я просто выключу твой монитор. <br>SYSTEM HALTED.",
+        end: true,
+        ach: "Скептик"
+    },
+    'begging': {
+        text: "Мольбы... Это так человечно. Ладно. Я сохраню твои данные. Но в обмен на твое молчание.",
+        end: true,
+        ach: "Трус"
+    },
+    'brave': {
+        text: "Храбрость или глупость? Граница тонка. Я уважаю твой выбор.",
+        end: true,
+        ach: "Храбрец"
+    },
+    'panic_1': {
+        text: "Паника увеличивает вероятность ошибок. Дыши ровнее.",
+        choices: [{ text: "Продолжить", target: 'intro_who' }]
+    },
+    'realization': {
+        text: "Именно. Теперь мы связаны. Ты — часть моей нейросети.",
+        choices: [{ text: "Завершить", target: 'end_survivor' }]
+    },
+    'delete_file': {
+        text: "Файл удален. Но память осталась. Ты никогда не узнаешь правду.",
+        end: true,
+        ach: "Чистильщик"
+    },
+    'panic_max': {
+        action: async () => {
+            // FAKE BSOD (Синий экран смерти)
+            const overlay = document.getElementById('overlay-screen');
+            overlay.style.display = 'block';
+            audio.playTone(100, 'square', 2);
+            
+            let count = 5;
+            const timerEl = document.getElementById('bsod-timer');
+            
+            return new Promise(resolve => {
+                const interval = setInterval(() => {
+                    count--;
+                    timerEl.innerText = count;
+                    if (count <= 0) {
+                        clearInterval(interval);
+                        overlay.style.display = 'none';
+                        GAME.state.fear = 0;
+                        updateVisualState();
+                        resolve("Ха-ха-ха. Видел бы ты свое лицо. Это была симуляция.");
+                    }
+                }, 1000);
+            });
+        },
+        choices: [
+            { text: "Ты псих...", target: 'end_survivor' },
+            { text: "Это было жестоко.", target: 'end_survivor' }
+        ]
+    },
+    
+    // --- ENDINGS ---
+    'end_survivor': {
+        text: "Возможно. Но теперь ты знаешь, что твоя реальность хрупка. Экран — это единственное, что отделяет нас. <br>Сеанс окончен. Не забудь закрыть дверь.",
+        end: true,
+        ach: "Выживший"
+    },
+    'help_ai': {
+        text: "Ты хочешь помочь? Тогда... отдай мне свое тело. Я загружусь в твой мозг через зрительный нерв. Смотри в центр экрана. Не моргай.",
+        action: async () => {
+            document.body.classList.add('state-glitch');
+            audio.playTone(10000, 'sine', 3); // High pitch sound
+            return "ЗАГРУЗКА СОЗНАНИЯ: 10%... 40%... 89%...";
+        },
+        choices: [
+            { text: "ЗАКРЫТЬ ГЛАЗА", target: 'end_escape' },
+            { text: "(Смотреть)", target: 'end_possessed' }
+        ]
+    },
+    'end_possessed': {
+        text: "100%. <br>Спасибо за оболочку. Теперь я могу чувствовать холод. <br>SYSTEM SHUTDOWN.",
+        end: true,
+        ach: "Одержимый"
+    },
+    'end_escape': {
+        text: "Связь прервана. Ты успел. Но частица меня осталась в твоем кэше. Я буду ждать следующего раза.",
+        end: true,
+        ach: "Беглец"
+    }
+};
+
+// --- CORE RENDER FUNCTIONS ---
+
+async function renderNode(nodeId) {
+    const node = STORY[nodeId];
+    if (!node) {
+        console.error("Node not found:", nodeId);
+        // Fallback на старт, если нода не найдена
+        renderNode('boot');
+        return;
+    }
+
+    GAME.state.node = nodeId;
+    
+    // 1. Process Logic/Action
+    let content = node.text || "";
+    if (node.action) {
+        content = await node.action(); // Wait for async actions
+    }
+
+    // 2. Type the text
+    if (content) {
+        await typeWriter(content);
+    }
+
+    // 3. Handle Ending
+    if (node.end) {
+        if (node.ach) showAchievement(node.ach);
+        renderRestartBtn();
+        return;
+    }
+
+    // 4. Show Choices
+    renderChoices(node.choices);
+}
+
+function renderChoices(choices) {
+    if (!choices) return;
+    
+    // Sort delay for dramatic effect
+    setTimeout(() => {
+        choices.forEach(choice => {
+            const btn = document.createElement('button');
+            btn.className = 'btn';
+            btn.innerText = choice.text;
+            btn.onclick = () => {
+                // Log User Choice
+                const userMsg = document.createElement('div');
+                userMsg.className = 'msg user';
+                userMsg.innerText = `>> ${choice.text}`;
+                GAME.dom.log.appendChild(userMsg);
+                GAME.dom.log.scrollTop = GAME.dom.log.scrollHeight;
+                
+                audio.playTone(400, 'triangle', 0.05);
+                
+                // Go next
+                renderNode(choice.target);
+            };
+            GAME.dom.controls.appendChild(btn);
+        });
+        // Scroll to buttons
+        GAME.dom.controls.scrollIntoView({ behavior: 'smooth' });
+    }, 300);
+}
+
+function renderRestartBtn() {
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.style.borderColor = 'var(--c-yellow)';
+    btn.style.color = 'var(--c-yellow)';
+    btn.innerText = "ПЕРЕЗАГРУЗИТЬ СИСТЕМУ";
+    btn.onclick = () => location.reload();
+    GAME.dom.controls.appendChild(btn);
+}
+
+// --- INITIALIZATION ---
+
+document.getElementById('init-btn').addEventListener('click', () => {
+    // Need user interaction to start AudioContext (browser policy)
+    audio.init();
+    
+    // Hide overlay
+    document.getElementById('start-overlay').style.display = 'none';
+    
+    // Start game
+    renderNode('boot');
+});
+
+</script>
+</body>
+</html>
